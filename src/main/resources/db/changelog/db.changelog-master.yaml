@@ -7,6 +7,8 @@ databaseChangeLog:
       file: db/changelog/changes/003-add-job-retry-fields.yaml
   - include:
       file: db/changelog/changes/004-add-lock-token.yaml
+  - include:
+      file: db/changelog/changes/005-create-outbox-events.yaml
 
 #  - includeAll:
 #      path: db/changelog/changes/

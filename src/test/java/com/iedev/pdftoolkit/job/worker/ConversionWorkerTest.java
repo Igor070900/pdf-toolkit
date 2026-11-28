@@ -155,7 +155,11 @@ public class ConversionWorkerTest {
                 any(Path.class)
         );
 
-        verify(jobService).completeJob(jobId, lockToken);
+        verify(jobService).completeJob(
+                eq(jobId),
+                eq(lockToken),
+                any(ConversionResult.class)
+        );
         verify(heartbeat).cancel(false);
     }
 
@@ -225,7 +229,7 @@ public class ConversionWorkerTest {
                 anyString(),
                 any(Path.class)
         );
-        verify(jobService, never()).completeJob(any(UUID.class), any(UUID.class));
+        verify(jobService, never()).completeJob(any(UUID.class), any(UUID.class), any(ConversionResult.class));
         verify(heartbeat).cancel(false);
     }
 
@@ -333,7 +337,7 @@ public class ConversionWorkerTest {
                 retryMaxDelay
         );
 
-        verify(jobService, never()).completeJob(any(UUID.class), any(UUID.class));
+        verify(jobService, never()).completeJob(any(UUID.class), any(UUID.class), any(ConversionResult.class));
         verify(heartbeat).cancel(false);
     }
 
@@ -399,7 +403,7 @@ public class ConversionWorkerTest {
                 retryMaxDelay
         );
 
-        verify(jobService, never()).completeJob(any(), any());
+        verify(jobService, never()).completeJob(any(UUID.class), any(UUID.class), any(ConversionResult.class));
         verify(jobService, never()).failJob(any(), any(), any());
         verify(heartbeat).cancel(false);
     }
@@ -517,7 +521,11 @@ public class ConversionWorkerTest {
                 any(Path.class)
         );
 
-        verify(jobService).completeJob(jobId, lockToken);
+        verify(jobService).completeJob(
+                eq(jobId),
+                eq(lockToken),
+                any(ConversionResult.class)
+        );
         verify(heartbeat).cancel(false);
     }
 
@@ -572,7 +580,11 @@ public class ConversionWorkerTest {
                 any(Path.class)
         );
 
-        verify(jobService).completeJob(jobId, lockToken);
+        verify(jobService).completeJob(
+                eq(jobId),
+                eq(lockToken),
+                any(ConversionResult.class)
+        );
         verify(heartbeat).cancel(false);
     }
 
@@ -640,7 +652,7 @@ public class ConversionWorkerTest {
                 any(Path.class)
         );
 
-        verify(jobService).completeJob(jobId, lockToken);
+        verify(jobService).completeJob(eq(jobId), eq(lockToken), any(ConversionResult.class));
         verify(heartbeat).cancel(false);
     }
 
@@ -720,7 +732,7 @@ public class ConversionWorkerTest {
                 retryMaxDelay
         );
 
-        verify(jobService, never()).completeJob(any(), any());
+        verify(jobService, never()).completeJob(any(UUID.class), any(UUID.class), any(ConversionResult.class));
         verify(heartbeat).cancel(false);
     }
 
@@ -825,7 +837,7 @@ public class ConversionWorkerTest {
                 retryMaxDelay
         );
 
-        verify(jobService, never()).completeJob(any(), any());
+        verify(jobService, never()).completeJob(any(UUID.class), any(UUID.class), any(ConversionResult.class));
         verify(heartbeat).cancel(false);
     }
 }

@@ -1,11 +1,17 @@
 package com.iedev.pdftoolkit.job.service;
 
 import com.iedev.pdftoolkit.config.WorkerProperties;
+import com.iedev.pdftoolkit.converter.ConversionResult;
+import com.iedev.pdftoolkit.converter.ConvertedFileResult;
 import com.iedev.pdftoolkit.job.JobStatus;
 import com.iedev.pdftoolkit.job.entity.ConversionJobEntity;
 import com.iedev.pdftoolkit.job.exception.LeaseLostException;
 import com.iedev.pdftoolkit.job.repository.ConversionJobRepository;
-import org.junit.Test;
+import com.iedev.pdftoolkit.kafka.event.ConversionStatus;
+import com.iedev.pdftoolkit.kafka.event.SkippedFile;
+import com.iedev.pdftoolkit.outbox.entity.OutboxEventEntity;
+import com.iedev.pdftoolkit.outbox.repository.OutboxEventRepository;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
@@ -15,12 +21,18 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -31,6 +43,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -56,21 +70,24 @@ public class JobServiceTest {
     @Autowired
     private ConversionJobRepository conversionJobRepository;
 
+    @MockitoSpyBean
+    private OutboxEventRepository outboxEventRepository;
+
     @Autowired
     private TestEntityManager entityManager;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private WorkerProperties workerProperties;
+
     @Test
     public void shouldRenewLease() {
-        ConversionJobEntity job = new ConversionJobEntity(
-                UUID.randomUUID(),
-                "test-bucket",
-                "uploads/sample.txt",
-                "sample.txt"
-        );
-        conversionJobRepository.saveAndFlush(job);
+        createJob();
 
         ConversionJobEntity claimedJob = jobService.claimNextJob(Duration.ofMinutes(15))
                 .orElseThrow();
@@ -85,7 +102,6 @@ public class JobServiceTest {
                 Duration.ofMinutes(30)
         );
 
-        // Assert
         assertTrue(renewed);
 
         entityManager.clear();
@@ -98,14 +114,7 @@ public class JobServiceTest {
 
     @Test
     public void shouldNotRenewLeaseWithInvalidToken() {
-        // Arrange
-        ConversionJobEntity job = new ConversionJobEntity(
-                UUID.randomUUID(),
-                "test-bucket",
-                "uploads/sample.txt",
-                "sample.txt"
-        );
-        conversionJobRepository.saveAndFlush(job);
+        createJob();
 
         ConversionJobEntity claimedJob = jobService.claimNextJob(Duration.ofMinutes(15))
                 .orElseThrow();
@@ -121,19 +130,35 @@ public class JobServiceTest {
 
     @Test
     public void shouldCompleteJob() {
-        ConversionJobEntity job = new ConversionJobEntity(
-                UUID.randomUUID(),
-                "test-bucket",
-                "uploads/sample.txt",
-                "sample.txt"
-        );
-        conversionJobRepository.saveAndFlush(job);
+        createJob();
 
         ConversionJobEntity claimedJob = jobService.claimNextJob(Duration.ofMinutes(15))
                 .orElseThrow();
 
-        jobService.completeJob(claimedJob.getJobId(), claimedJob.getLockToken());
+        ConversionResult conversionResult = new ConversionResult(
+                List.of(
+                        new ConvertedFileResult(
+                                Path.of("/tmp/sample.pdf"),
+                                "test-bucket",
+                                "converted/test/sample.pdf",
+                                "sample.pdf"
+                        )
+                ),
+                List.of(
+                        new SkippedFile(
+                                "unsupported.docx",
+                                "Unsupported file type"
+                        )
+                )
+        );
 
+        jobService.completeJob(
+                claimedJob.getJobId(),
+                claimedJob.getLockToken(),
+                conversionResult
+        );
+
+        entityManager.flush();
         entityManager.clear();
 
         ConversionJobEntity completedJob = conversionJobRepository
@@ -144,36 +169,60 @@ public class JobServiceTest {
         assertNotNull(completedJob.getCompletedAt());
         assertNull(completedJob.getLockedUntil());
         assertNull(completedJob.getLockToken());
+
+        OutboxEventEntity outboxEvent = outboxEventRepository.findAll()
+                .stream()
+                .filter(event -> event.getJobId().equals(claimedJob.getJobId()))
+                .findFirst()
+                .orElseThrow();
+
+        assertNotNull(outboxEvent.getEventId());
+        assertNotNull(outboxEvent.getCreatedAt());
+        assertNull(outboxEvent.getPublishedAt());
+
+        assertEquals(claimedJob.getEventId(), outboxEvent.getPayload().correlationId());
+        assertEquals(ConversionStatus.COMPLETED, outboxEvent.getPayload().status());
+
+        assertEquals(1, outboxEvent.getPayload().files().size());
+        assertEquals("test-bucket", outboxEvent.getPayload().files().get(0).bucket());
+        assertEquals(
+                "converted/test/sample.pdf",
+                outboxEvent.getPayload().files().get(0).objectKey()
+        );
+        assertEquals("sample.pdf", outboxEvent.getPayload().files().get(0).fileName());
+
+        assertEquals(1, outboxEvent.getPayload().skippedFiles().size());
+        assertEquals(
+                "unsupported.docx",
+                outboxEvent.getPayload().skippedFiles().get(0).fileName()
+        );
+        assertEquals(
+                "Unsupported file type",
+                outboxEvent.getPayload().skippedFiles().get(0).reason()
+        );
+        assertNull(outboxEvent.getPayload().errorMessage());
     }
 
     @Test
     public void shouldThrowExceptionWhenCompletingJobWithInvalidToken() {
-        ConversionJobEntity job = new ConversionJobEntity(
-                UUID.randomUUID(),
-                "test-bucket",
-                "uploads/sample.txt",
-                "sample.txt"
-        );
-        conversionJobRepository.saveAndFlush(job);
+        createJob();
 
         ConversionJobEntity claimedJob = jobService.claimNextJob(Duration.ofMinutes(15))
                 .orElseThrow();
 
         assertThrows(
                 LeaseLostException.class,
-                () -> jobService.completeJob(claimedJob.getJobId(), UUID.randomUUID())
+                () -> jobService.completeJob(
+                        claimedJob.getJobId(),
+                        UUID.randomUUID(),
+                        new ConversionResult(List.of(), List.of())
+                )
         );
     }
 
     @Test
     public void shouldScheduleRetryWhenAttemptsNotExhausted() {
-        ConversionJobEntity job = new ConversionJobEntity(
-                UUID.randomUUID(),
-                "test-bucket",
-                "uploads/sample.txt",
-                "sample.txt"
-        );
-        conversionJobRepository.saveAndFlush(job);
+        createJob();
 
         ConversionJobEntity claimedJob = jobService.claimNextJob(Duration.ofMinutes(15))
                 .orElseThrow();
@@ -187,6 +236,7 @@ public class JobServiceTest {
                 Duration.ofMinutes(5)
         );
 
+        entityManager.flush();
         entityManager.clear();
 
         ConversionJobEntity retriedJob = conversionJobRepository
@@ -204,13 +254,7 @@ public class JobServiceTest {
 
     @Test
     public void shouldFailJobWhenAttemptsExhausted() {
-        ConversionJobEntity job = new ConversionJobEntity(
-                UUID.randomUUID(),
-                "test-bucket",
-                "uploads/sample.txt",
-                "sample.txt"
-        );
-        conversionJobRepository.saveAndFlush(job);
+        createJob();
 
         ConversionJobEntity claimedJob = jobService.claimNextJob(Duration.ofMinutes(15))
                 .orElseThrow();
@@ -224,6 +268,7 @@ public class JobServiceTest {
                 Duration.ofMinutes(5)
         );
 
+        entityManager.flush();
         entityManager.clear();
 
         ConversionJobEntity failedJob = conversionJobRepository
@@ -240,24 +285,19 @@ public class JobServiceTest {
 
     @Test
     public void shouldReclaimJobWhenLeaseExpired() {
-        ConversionJobEntity job = new ConversionJobEntity(
-                UUID.randomUUID(),
-                "test-bucket",
-                "uploads/sample.txt",
-                "sample.txt"
-        );
-        conversionJobRepository.saveAndFlush(job);
+        createJob();
 
         ConversionJobEntity firstClaim = jobService.claimNextJob(Duration.ofMinutes(15))
                 .orElseThrow();
 
         UUID oldLockToken = firstClaim.getLockToken();
+        entityManager.flush();
 
         jdbcTemplate.update("""
-            UPDATE conversion_jobs
-            SET locked_until = NOW() - INTERVAL '1 minute'
-            WHERE job_id = ?
-            """, firstClaim.getJobId());
+                UPDATE conversion_jobs
+                SET locked_until = NOW() - INTERVAL '1 minute'
+                WHERE job_id = ?
+                """, firstClaim.getJobId());
 
         entityManager.clear();
 
@@ -273,22 +313,19 @@ public class JobServiceTest {
 
     @Test
     public void shouldFailJobWhenLeaseExpiredAndAttemptsExhausted() {
-        ConversionJobEntity job = new ConversionJobEntity(
-                UUID.randomUUID(),
-                "test-bucket",
-                "uploads/sample.txt",
-                "sample.txt"
-        );
-        conversionJobRepository.saveAndFlush(job);
+        createJob();
 
         ConversionJobEntity claimedJob = jobService.claimNextJob(Duration.ofMinutes(15))
                 .orElseThrow();
 
+        entityManager.flush();
+
         jdbcTemplate.update("""
-            UPDATE conversion_jobs
-            SET locked_until = NOW() - INTERVAL '1 minute'
-            WHERE job_id = ?
-            """, claimedJob.getJobId());
+                UPDATE conversion_jobs
+                SET attempt_count = 3,
+                    locked_until = NOW() - INTERVAL '1 minute'
+                WHERE job_id = ?
+                """, claimedJob.getJobId());
 
         entityManager.clear();
 
@@ -311,13 +348,7 @@ public class JobServiceTest {
 
     @Test
     public void shouldThrowExceptionWhenRetryingJobWithInvalidToken() {
-        ConversionJobEntity job = new ConversionJobEntity(
-                UUID.randomUUID(),
-                "test-bucket",
-                "uploads/sample.txt",
-                "sample.txt"
-        );
-        conversionJobRepository.saveAndFlush(job);
+        createJob();
 
         ConversionJobEntity claimedJob = jobService.claimNextJob(Duration.ofMinutes(15))
                 .orElseThrow();
@@ -337,13 +368,7 @@ public class JobServiceTest {
 
     @Test
     public void shouldThrowExceptionWhenFailingJobWithInvalidToken() {
-        ConversionJobEntity job = new ConversionJobEntity(
-                UUID.randomUUID(),
-                "test-bucket",
-                "uploads/sample.txt",
-                "sample.txt"
-        );
-        conversionJobRepository.saveAndFlush(job);
+        createJob();
 
         ConversionJobEntity claimedJob = jobService.claimNextJob(Duration.ofMinutes(15))
                 .orElseThrow();
@@ -360,22 +385,16 @@ public class JobServiceTest {
 
     @Test
     public void shouldRejectCompletionWhenLeaseExpired() {
-        ConversionJobEntity job = new ConversionJobEntity(
-                UUID.randomUUID(),
-                "test-bucket",
-                "uploads/sample.txt",
-                "sample.txt"
-        );
-        conversionJobRepository.saveAndFlush(job);
+        createJob();
 
         ConversionJobEntity claimedJob = jobService.claimNextJob(Duration.ofMinutes(15))
                 .orElseThrow();
 
         jdbcTemplate.update("""
-            UPDATE conversion_jobs
-            SET locked_until = NOW() - INTERVAL '1 minute'
-            WHERE job_id = ?
-            """, claimedJob.getJobId());
+                UPDATE conversion_jobs
+                SET locked_until = NOW() - INTERVAL '1 minute'
+                WHERE job_id = ?
+                """, claimedJob.getJobId());
 
         entityManager.clear();
 
@@ -383,8 +402,79 @@ public class JobServiceTest {
                 LeaseLostException.class,
                 () -> jobService.completeJob(
                         claimedJob.getJobId(),
-                        claimedJob.getLockToken()
+                        claimedJob.getLockToken(),
+                        new ConversionResult(List.of(), List.of())
                 )
         );
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void shouldRollbackJobCompletionWhenOutboxSaveFails() {
+        UUID eventId = UUID.randomUUID();
+        createJob(eventId);
+
+        ConversionJobEntity claimedJob = jobService.claimNextJob(
+                workerProperties.getLeaseDuration()
+        ).orElseThrow();
+
+        ConversionResult conversionResult = new ConversionResult(
+                List.of(new ConvertedFileResult(
+                        Path.of("/tmp/sample.pdf"),
+                        "test-bucket",
+                        "converted/sample.pdf",
+                        "sample.pdf"
+                )),
+                List.of()
+        );
+
+        doThrow(new RuntimeException("Outbox save failed"))
+                .when(outboxEventRepository)
+                .save(any(OutboxEventEntity.class));
+
+        assertThrows(
+                RuntimeException.class,
+                () -> jobService.completeJob(
+                        claimedJob.getJobId(),
+                        claimedJob.getLockToken(),
+                        conversionResult
+                )
+        );
+
+        String status = jdbcTemplate.queryForObject(
+                "SELECT status FROM conversion_jobs WHERE job_id = ?",
+                String.class,
+                claimedJob.getJobId()
+        );
+
+        assertEquals("PROCESSING", status);
+
+        Integer outboxCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM outbox_events WHERE job_id = ?",
+                Integer.class,
+                claimedJob.getJobId()
+        );
+
+        assertEquals(0, outboxCount.intValue());
+    }
+
+    private ConversionJobEntity createJob() {
+        return createJob(UUID.randomUUID());
+    }
+
+    private ConversionJobEntity createJob(UUID eventId) {
+        jdbcTemplate.update(
+                "INSERT INTO inbox (event_id) VALUES (?)",
+                eventId
+        );
+
+        ConversionJobEntity job = new ConversionJobEntity(
+                eventId,
+                "test-bucket",
+                "uploads/sample.txt",
+                "sample.txt"
+        );
+
+        return conversionJobRepository.saveAndFlush(job);
     }
 }

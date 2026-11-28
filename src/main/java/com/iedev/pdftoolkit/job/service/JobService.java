@@ -1,15 +1,22 @@
 package com.iedev.pdftoolkit.job.service;
 
 import com.iedev.pdftoolkit.config.WorkerProperties;
+import com.iedev.pdftoolkit.converter.ConversionResult;
 import com.iedev.pdftoolkit.job.entity.ConversionJobEntity;
 import com.iedev.pdftoolkit.job.exception.LeaseLostException;
 import com.iedev.pdftoolkit.job.repository.ConversionJobRepository;
+import com.iedev.pdftoolkit.kafka.event.ConversionResultEvent;
+import com.iedev.pdftoolkit.kafka.event.ConversionStatus;
+import com.iedev.pdftoolkit.kafka.event.ConvertedFile;
+import com.iedev.pdftoolkit.outbox.entity.OutboxEventEntity;
+import com.iedev.pdftoolkit.outbox.repository.OutboxEventRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -19,6 +26,7 @@ public class JobService {
 
     private final ConversionJobRepository conversionJobRepository;
     private final WorkerProperties workerProperties;
+    private final OutboxEventRepository outboxEventRepository;
 
     @Transactional
     public Optional<ConversionJobEntity> claimNextJob(Duration leaseDuration) {
@@ -31,11 +39,32 @@ public class JobService {
     }
 
     @Transactional
-    public void completeJob(UUID jobId, UUID lockToken) {
+    public void completeJob(UUID jobId, UUID lockToken, ConversionResult conversionResult) {
         ConversionJobEntity job = conversionJobRepository.findActiveJobForUpdate(jobId, lockToken)
                 .orElseThrow(() -> new LeaseLostException(jobId));
 
         job.markAsCompleted();
+
+        List<ConvertedFile> files = conversionResult.files().stream()
+                .map(file -> new ConvertedFile(
+                        file.bucket(),
+                        file.objectKey(),
+                        file.fileName()
+                ))
+                .toList();
+
+        ConversionResultEvent event = new ConversionResultEvent(
+                UUID.randomUUID(),
+                job.getEventId(),
+                ConversionStatus.COMPLETED,
+                files,
+                conversionResult.skippedFiles(),
+                null
+        );
+
+        outboxEventRepository.save(
+                new OutboxEventEntity(event.eventId(), job.getJobId(), event)
+        );
     }
 
     @Transactional
@@ -44,6 +73,7 @@ public class JobService {
                 .orElseThrow(() -> new LeaseLostException(jobId));
 
         job.markAsFailed(errorMessage);
+        saveFailedResultEvent(job, errorMessage);
     }
 
     @Transactional
@@ -60,6 +90,7 @@ public class JobService {
 
         if (job.getAttemptCount() >= maxAttempts) {
             job.markAsFailed(errorMessage);
+            saveFailedResultEvent(job, errorMessage);
             return;
         }
 
@@ -80,5 +111,20 @@ public class JobService {
                 leaseDuration.toMillis()
         );
         return updated == 1;
+    }
+
+    private void saveFailedResultEvent(ConversionJobEntity job, String errorMessage) {
+        ConversionResultEvent event = new ConversionResultEvent(
+                UUID.randomUUID(),
+                job.getEventId(),
+                ConversionStatus.FAILED,
+                List.of(),
+                List.of(),
+                errorMessage
+        );
+
+        outboxEventRepository.save(
+                new OutboxEventEntity(event.eventId(), job.getJobId(), event)
+        );
     }
 }

@@ -90,7 +90,7 @@ public class ConversionWorker {
                         }
 
                         checkLease(leaseLost);
-                        jobService.completeJob(job.getJobId(), lockToken);
+                        jobService.completeJob(job.getJobId(), lockToken, conversionResult);
 
                     } catch (LeaseLostException exception) {
                         log.warn("Lease lost for job {}", job.getJobId());

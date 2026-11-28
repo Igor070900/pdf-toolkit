@@ -1,0 +1,47 @@
+databaseChangeLog:
+  - changeSet:
+      id: 005-create-outbox-events
+      author: igor
+      changes:
+        - createTable:
+            tableName: outbox_events
+            columns:
+              - column:
+                  name: event_id
+                  type: UUID
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: job_id
+                  type: UUID
+                  constraints:
+                    nullable: false
+              - column:
+                  name: payload
+                  type: JSONB
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: TIMESTAMP WITH TIME ZONE
+                  defaultValueComputed: NOW()
+                  constraints:
+                    nullable: false
+              - column:
+                  name: published_at
+                  type: TIMESTAMP WITH TIME ZONE
+
+        - createIndex:
+            indexName: idx_outbox_events_job_id
+            tableName: outbox_events
+            columns:
+              - column:
+                  name: job_id
+
+        - addForeignKeyConstraint:
+            baseTableName: outbox_events
+            baseColumnNames: job_id
+            referencedTableName: conversion_jobs
+            referencedColumnNames: job_id
+            constraintName: fk_conversion_jobs_outbox
