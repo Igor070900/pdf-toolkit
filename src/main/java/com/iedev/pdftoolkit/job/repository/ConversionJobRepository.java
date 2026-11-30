@@ -27,8 +27,10 @@ public interface ConversionJobRepository extends JpaRepository<ConversionJobEnti
             for update skip locked""", nativeQuery = true)
     Optional<ConversionJobEntity> findNextPendingJobForUpdate();
 
+
     @Modifying
     @Query(value = """
+        WITH failed_jobs AS (
             UPDATE conversion_jobs
             SET status = 'FAILED',
                 error_message = 'Maximum processing attempts exceeded',
@@ -40,7 +42,36 @@ public interface ConversionJobRepository extends JpaRepository<ConversionJobEnti
             WHERE status = 'PROCESSING'
               AND attempt_count >= :maxAttempts
               AND (locked_until IS NULL OR locked_until <= NOW())
-            """, nativeQuery = true)
+            RETURNING job_id, event_id, error_message
+        ),
+        outbox_payloads AS MATERIALIZED (
+            SELECT
+                gen_random_uuid() AS outbox_event_id,
+                job_id,
+                event_id AS correlation_id,
+                error_message
+            FROM failed_jobs
+        )
+        INSERT INTO outbox_events (
+            event_id,
+            job_id,
+            payload,
+            created_at
+        )
+        SELECT
+            outbox_event_id,
+            job_id,
+            jsonb_build_object(
+                'eventId', outbox_event_id,
+                'correlationId', correlation_id,
+                'status', 'FAILED',
+                'files', '[]'::jsonb,
+                'skippedFiles', '[]'::jsonb,
+                'errorMessage', error_message
+            ),
+            NOW()
+        FROM outbox_payloads
+        """, nativeQuery = true)
     int failExhaustedJobs(@Param("maxAttempts") int maxAttempts);
 
     @Modifying
