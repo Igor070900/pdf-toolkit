@@ -9,6 +9,8 @@ databaseChangeLog:
       file: db/changelog/changes/004-add-lock-token.yaml
   - include:
       file: db/changelog/changes/005-create-outbox-events.yaml
+  - include:
+      file: db/changelog/changes/006-add-outbox-lock-fields.yaml
 
 #  - includeAll:
 #      path: db/changelog/changes/

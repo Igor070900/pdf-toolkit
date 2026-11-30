@@ -58,3 +58,7 @@ pdf-toolkit:
     max-file-count: 1000
     max-file-size-bytes: 52428800
     max-total-size-bytes: 524288000
+  outbox:
+    batch-size: 50
+    poll-interval: 1s
+    reservation-duration: 1m

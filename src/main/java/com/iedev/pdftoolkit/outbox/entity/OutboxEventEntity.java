@@ -1,13 +1,11 @@
 package com.iedev.pdftoolkit.outbox.entity;
 
-import com.iedev.pdftoolkit.kafka.event.ConversionRequestEvent;
 import com.iedev.pdftoolkit.kafka.event.ConversionResultEvent;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
-import jakarta.validation.constraints.NotNull;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -15,6 +13,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.OffsetDateTime;
+import java.util.Objects;
 import java.util.UUID;
 
 @Entity
@@ -40,6 +39,12 @@ public class OutboxEventEntity {
     @Column(name = "published_at")
     private OffsetDateTime publishedAt;
 
+    @Column(name = "locked_until")
+    private OffsetDateTime lockedUntil;
+
+    @Column(name = "lock_token")
+    private UUID lockToken;
+
     public OutboxEventEntity(UUID eventId, UUID jobId, ConversionResultEvent payload) {
         this.eventId = eventId;
         this.jobId = jobId;
@@ -51,7 +56,13 @@ public class OutboxEventEntity {
         createdAt = OffsetDateTime.now();
     }
 
-    public void markAsPublished() {
-        this.publishedAt = OffsetDateTime.now();
+    public void reserve(UUID lockToken, OffsetDateTime lockedUntil) {
+        if (publishedAt != null) {
+            throw new IllegalStateException("Published event cannot be reserved");
+        }
+
+        this.lockToken = Objects.requireNonNull(lockToken);
+        this.lockedUntil = Objects.requireNonNull(lockedUntil);
     }
+
 }
