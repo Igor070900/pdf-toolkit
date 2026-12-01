@@ -8,6 +8,10 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -16,6 +20,11 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,6 +42,9 @@ class OutboxEventRepositoryTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
@@ -215,5 +227,100 @@ class OutboxEventRepositoryTest {
         assertThat(unpublishedCount).isEqualTo(1);
     }
 
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void shouldSkipEventLockedByAnotherTransaction() throws Exception {
+        UUID eventId = insertOutboxEvent(
+                Instant.now(),
+                null,
+                null,
+                null
+        );
 
+        TransactionTemplate transactionTemplate =
+                new TransactionTemplate(transactionManager);
+
+        CountDownLatch firstTransactionLocked = new CountDownLatch(1);
+        CountDownLatch releaseFirstTransaction = new CountDownLatch(1);
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+
+        try {
+            Future<List<UUID>> firstReservation = executor.submit(() ->
+                    transactionTemplate.execute(status -> {
+                        List<UUID> reservedIds = repository
+                                .findAvailableForReservation(10)
+                                .stream()
+                                .map(OutboxEventEntity::getEventId)
+                                .toList();
+
+                        firstTransactionLocked.countDown();
+
+                        try {
+                            if (!releaseFirstTransaction.await(5, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException(
+                                        "Timed out waiting for the second transaction"
+                                );
+                            }
+                        } catch (InterruptedException exception) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(exception);
+                        }
+
+                        return reservedIds;
+                    })
+            );
+
+            assertThat(firstTransactionLocked.await(5, TimeUnit.SECONDS))
+                    .isTrue();
+
+            List<UUID> secondReservation = transactionTemplate.execute(status ->
+                    repository.findAvailableForReservation(10)
+                            .stream()
+                            .map(OutboxEventEntity::getEventId)
+                            .toList()
+            );
+
+            assertThat(secondReservation).isEmpty();
+
+            releaseFirstTransaction.countDown();
+
+            assertThat(firstReservation.get(5, TimeUnit.SECONDS))
+                    .containsExactly(eventId);
+        } finally {
+            releaseFirstTransaction.countDown();
+            executor.shutdownNow();
+
+            deleteOutboxEvent(eventId);
+        }
+    }
+
+    private void deleteOutboxEvent(UUID eventId) {
+        UUID jobId = jdbcTemplate.queryForObject(
+                "SELECT job_id FROM outbox_events WHERE event_id = ?",
+                UUID.class,
+                eventId
+        );
+
+        UUID inboxEventId = jdbcTemplate.queryForObject(
+                "SELECT event_id FROM conversion_jobs WHERE job_id = ?",
+                UUID.class,
+                jobId
+        );
+
+        jdbcTemplate.update(
+                "DELETE FROM outbox_events WHERE event_id = ?",
+                eventId
+        );
+
+        jdbcTemplate.update(
+                "DELETE FROM conversion_jobs WHERE job_id = ?",
+                jobId
+        );
+
+        jdbcTemplate.update(
+                "DELETE FROM inbox WHERE event_id = ?",
+                inboxEventId
+        );
+    }
 }
