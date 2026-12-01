@@ -295,6 +295,26 @@ class OutboxEventRepositoryTest {
         }
     }
 
+    @Test
+    void shouldMakeEventAvailableAgainAfterReservationIsReleased() {
+        UUID lockToken = UUID.randomUUID();
+        UUID eventId = insertOutboxEvent(
+                Instant.now(),
+                null,
+                Instant.now().plusSeconds(60),
+                lockToken
+        );
+
+        assertThat(repository.findAvailableForReservation(10)).isEmpty();
+
+        int released = repository.releaseReservationIfOwned(eventId, lockToken);
+
+        assertThat(released).isEqualTo(1);
+        assertThat(repository.findAvailableForReservation(10))
+                .extracting(OutboxEventEntity::getEventId)
+                .containsExactly(eventId);
+    }
+
     private void deleteOutboxEvent(UUID eventId) {
         UUID jobId = jdbcTemplate.queryForObject(
                 "SELECT job_id FROM outbox_events WHERE event_id = ?",

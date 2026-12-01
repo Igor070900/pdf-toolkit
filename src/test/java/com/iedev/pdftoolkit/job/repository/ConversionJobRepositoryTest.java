@@ -64,6 +64,34 @@ class ConversionJobRepositoryTest {
     }
 
     @Test
+    void shouldNotCreateDuplicateOutboxEventsWhenCalledAgain() {
+        UUID eventId = insertJob(
+                "PROCESSING",
+                MAX_ATTEMPTS,
+                Instant.now().minusSeconds(60)
+        );
+
+        int firstCallResult = repository.failExhaustedJobs(MAX_ATTEMPTS);
+        int secondCallResult = repository.failExhaustedJobs(MAX_ATTEMPTS);
+
+        assertThat(firstCallResult).isEqualTo(1);
+        assertThat(secondCallResult).isZero();
+
+        Integer outboxCount = jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM outbox_events oe
+                JOIN conversion_jobs cj ON cj.job_id = oe.job_id
+                WHERE cj.event_id = ?
+                """,
+                Integer.class,
+                eventId
+        );
+
+        assertThat(outboxCount).isEqualTo(1);
+    }
+
+    @Test
     void shouldNotFailJobsThatAreNotEligible() {
         UUID activeLeaseEventId = insertJob(
                 "PROCESSING",
