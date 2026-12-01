@@ -53,6 +53,7 @@ pdf-toolkit:
     retry-initial-delay: 30s
     retry-max-delay: 5m
     heartbeat-interval: 5m
+    poll-interval: 1s
   zip:
     max-depth: 5
     max-file-count: 1000

@@ -1,0 +1,7 @@
+PDF Toolkit end-to-end test.
+
+This file is uploaded to RustFS,
+processed by the conversion worker,
+and converted into a PDF document.
+
+Expected result: COMPLETED.
