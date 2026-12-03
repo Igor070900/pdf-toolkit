@@ -32,7 +32,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(properties = {
         "pdf-toolkit.outbox.poll-interval=1h",
-        "pdf-toolkit.outbox.reservation-duration=1m"
+        "pdf-toolkit.outbox.reservation-duration=1m",
+        "eureka.client.enabled=false"
 })
 @Testcontainers
 class OutboxPublisherIntegrationTest {

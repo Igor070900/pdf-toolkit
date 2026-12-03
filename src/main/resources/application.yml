@@ -1,12 +1,12 @@
 spring:
   application:
-    name: pdf-toolkit
-
+    name: PDF-TOOLKIT
+  main:
+    web-application-type: none
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5434/pdf_toolkit}
     username: ${DB_USERNAME:postgres}
     password: ${DB_PASSWORD:password}
-
   jpa:
     open-in-view: false
     hibernate:
@@ -15,11 +15,9 @@ spring:
     properties:
       hibernate:
         format_sql: true
-
   liquibase:
     change-log: classpath:db/changelog/db.changelog-master.yaml
     enabled: true
-
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9094}
     producer:
@@ -39,6 +37,10 @@ spring:
         spring.json.use.type.headers: false
     listener:
       ack-mode: record
+  cloud:
+    inetutils:
+      preferred-networks:
+        - '172\.19\..*'
 
 s3:
   endpoint: ${S3_ENDPOINT:http://localhost:9000}
@@ -63,3 +65,14 @@ pdf-toolkit:
     batch-size: 50
     poll-interval: 1s
     reservation-duration: 1m
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
+  instance:
+    hostname: ${EUREKA_INSTANCE_HOSTNAME:localhost}
+    instance-id: ${spring.application.name}:${random.value}
+    prefer-ip-address: true
+    non-secure-port-enabled: false
+    secure-port-enabled: false
