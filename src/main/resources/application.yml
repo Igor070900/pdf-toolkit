@@ -64,7 +64,8 @@ pdf-toolkit:
   outbox:
     batch-size: 50
     poll-interval: 1s
-    reservation-duration: 1m
+    reservation-duration: 6m
+    send-timeout: 5s
 
 eureka:
   client:

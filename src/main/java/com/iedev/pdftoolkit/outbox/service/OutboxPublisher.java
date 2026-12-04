@@ -9,6 +9,8 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @Slf4j
 @Component
@@ -42,7 +44,10 @@ public class OutboxPublisher {
                     RESULT_TOPIC,
                     event.getEventId().toString(),
                     event.getPayload()
-            ).get();
+            ).get(
+                    properties.getSendTimeout().toMillis(),
+                    TimeUnit.MILLISECONDS
+            );
 
             boolean published = reservationService.markAsPublished(
                     event.getEventId(),
@@ -55,6 +60,14 @@ public class OutboxPublisher {
                         event.getEventId()
                 );
             }
+        } catch (TimeoutException exception) {
+            releaseReservationSafely(event, lockToken);
+
+            log.error(
+                    "Timed out while publishing outbox event {}",
+                    event.getEventId(),
+                    exception
+            );
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
 

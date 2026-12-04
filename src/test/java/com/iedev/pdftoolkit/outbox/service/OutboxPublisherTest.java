@@ -143,6 +143,45 @@ class OutboxPublisherTest {
     }
 
     @Test
+    void shouldReleaseReservationWhenKafkaSendTimesOut() {
+        UUID eventId = UUID.randomUUID();
+        UUID lockToken = UUID.randomUUID();
+        ConversionResultEvent payload = mock(ConversionResultEvent.class);
+
+        OutboxEventEntity event = new OutboxEventEntity(
+                eventId,
+                UUID.randomUUID(),
+                payload
+        );
+
+        when(reservationService.reserveBatch(
+                50,
+                java.time.Duration.ofMinutes(1)
+        )).thenReturn(new ReservedOutboxBatch(lockToken, List.of(event)));
+
+        when(properties.getSendTimeout())
+                .thenReturn(java.time.Duration.ofMillis(50));
+
+        when(properties.getSendTimeout())
+                .thenReturn(java.time.Duration.ofMillis(50));
+
+        CompletableFuture<SendResult<String, Object>> pendingFuture =
+                new CompletableFuture<>();
+
+        when(kafkaTemplate.send(
+                RESULT_TOPIC,
+                eventId.toString(),
+                payload
+        )).thenReturn(pendingFuture);
+
+        publisher.publishBatch();
+
+        verify(reservationService).releaseReservation(eventId, lockToken);
+        verify(reservationService, never())
+                .markAsPublished(any(), any());
+    }
+
+    @Test
     void shouldNotMarkEventAsPublishedWhenReservationOwnershipIsLost() {
         UUID eventId = UUID.randomUUID();
         UUID lockToken = UUID.randomUUID();
@@ -212,6 +251,9 @@ class OutboxPublisherTest {
             sendStarted.countDown();
             return pendingFuture;
         });
+
+        when(properties.getSendTimeout())
+                .thenReturn(java.time.Duration.ofSeconds(10));
 
         Thread publishingThread = new Thread(() -> {
             publisher.publishBatch();

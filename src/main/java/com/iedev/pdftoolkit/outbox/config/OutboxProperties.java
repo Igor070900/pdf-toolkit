@@ -16,6 +16,6 @@ public class OutboxProperties {
     private int batchSize = 50;
 
     private Duration pollInterval = Duration.ofSeconds(1);
-
-    private Duration reservationDuration = Duration.ofMinutes(1);
+    private Duration reservationDuration = Duration.ofMinutes(6);
+    private Duration sendTimeout = Duration.ofSeconds(5);
 }
