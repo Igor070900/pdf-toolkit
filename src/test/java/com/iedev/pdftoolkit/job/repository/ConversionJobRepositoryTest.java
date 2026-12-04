@@ -198,6 +198,7 @@ class ConversionJobRepositoryTest {
                     payload ->> 'status' AS status,
                     payload ->> 'correlationId' AS correlation_id,
                     payload ->> 'errorMessage' AS error_message,
+                    payload ->> 'completedAt' AS completed_at,
                     payload -> 'files' AS files,
                     payload -> 'skippedFiles' AS skipped_files,
                     payload ->> 'eventId' AS event_id
@@ -218,6 +219,8 @@ class ConversionJobRepositoryTest {
                 case "error_message" ->
                         assertThat(value)
                                 .isEqualTo("Maximum processing attempts exceeded");
+                case "completed_at" ->
+                        assertThat(value).isNotNull();
                 case "files", "skipped_files" ->
                         assertThat(value.toString()).isEqualTo("[]");
                 case "event_id" ->
