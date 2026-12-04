@@ -67,6 +67,9 @@ services:
       timeout: 10s
       retries: 5
       start_period: 40s
+    networks:
+      - default
+      - shared-services
   kafka:
     image: apache/kafka:4.1.1
     container_name: pdf-toolkit-kafka
@@ -102,6 +105,9 @@ services:
       timeout: 10s
       retries: 10
       start_period: 20s
+    networks:
+      - default
+      - shared-services
 volumes:
   postgres_data:
   rustfs_data:
