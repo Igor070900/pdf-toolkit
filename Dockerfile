@@ -16,8 +16,4 @@ WORKDIR /app
 
 COPY --from=build /app/target/pdf-toolkit-0.0.1-SNAPSHOT.jar app.jar
 
-# Порт Spring Boot
-EXPOSE 8080
-
-# Запуск приложения
 ENTRYPOINT ["java", "-jar", "app.jar"]

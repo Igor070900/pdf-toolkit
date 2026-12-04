@@ -1,6 +1,5 @@
 package com.iedev.pdftoolkit.inbox.service;
 
-import com.iedev.pdftoolkit.inbox.entity.InboxEntity;
 import com.iedev.pdftoolkit.inbox.repository.InboxRepository;
 import com.iedev.pdftoolkit.job.entity.ConversionJobEntity;
 import com.iedev.pdftoolkit.job.repository.ConversionJobRepository;
