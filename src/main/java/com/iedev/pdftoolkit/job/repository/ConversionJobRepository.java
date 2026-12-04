@@ -42,14 +42,15 @@ public interface ConversionJobRepository extends JpaRepository<ConversionJobEnti
             WHERE status = 'PROCESSING'
               AND attempt_count >= :maxAttempts
               AND (locked_until IS NULL OR locked_until <= NOW())
-            RETURNING job_id, event_id, error_message
+            RETURNING job_id, event_id, error_message, completed_at
         ),
         outbox_payloads AS MATERIALIZED (
             SELECT
                 gen_random_uuid() AS outbox_event_id,
                 job_id,
                 event_id AS correlation_id,
-                error_message
+                error_message,
+                completed_at
             FROM failed_jobs
         )
         INSERT INTO outbox_events (
@@ -67,7 +68,8 @@ public interface ConversionJobRepository extends JpaRepository<ConversionJobEnti
                 'status', 'FAILED',
                 'files', '[]'::jsonb,
                 'skippedFiles', '[]'::jsonb,
-                'errorMessage', error_message
+                'errorMessage', error_message,
+                'completedAt', completed_at
             ),
             NOW()
         FROM outbox_payloads

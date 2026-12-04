@@ -59,7 +59,8 @@ public class JobService {
                 ConversionStatus.COMPLETED,
                 files,
                 conversionResult.skippedFiles(),
-                null
+                null,
+                job.getCompletedAt()
         );
 
         outboxEventRepository.save(
@@ -120,7 +121,8 @@ public class JobService {
                 ConversionStatus.FAILED,
                 List.of(),
                 List.of(),
-                errorMessage
+                errorMessage,
+                job.getCompletedAt()
         );
 
         outboxEventRepository.save(

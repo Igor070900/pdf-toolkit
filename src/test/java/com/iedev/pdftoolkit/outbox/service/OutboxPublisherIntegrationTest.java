@@ -2,6 +2,8 @@ package com.iedev.pdftoolkit.outbox.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.iedev.pdftoolkit.kafka.event.ConversionResultEvent;
 import com.iedev.pdftoolkit.kafka.event.ConversionStatus;
 import com.iedev.pdftoolkit.kafka.event.ConvertedFile;
@@ -23,6 +25,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,7 +59,9 @@ class OutboxPublisherIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = JsonMapper.builder()
+            .addModule(new JavaTimeModule())
+            .build();
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
@@ -82,6 +87,7 @@ class OutboxPublisherIntegrationTest {
         UUID outboxEventId = UUID.randomUUID();
         UUID correlationId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();
+        OffsetDateTime completedAt = OffsetDateTime.now();
 
         ConversionResultEvent expectedEvent = new ConversionResultEvent(
                 outboxEventId,
@@ -100,7 +106,8 @@ class OutboxPublisherIntegrationTest {
                                 "Unsupported file type"
                         )
                 ),
-                null
+                null,
+                completedAt
         );
 
         insertOutboxEvent(jobId, correlationId, outboxEventId, expectedEvent);
@@ -123,7 +130,9 @@ class OutboxPublisherIntegrationTest {
                     objectMapper.readTree(receivedRecord.value());
 
             JsonNode expectedPayload =
-                    objectMapper.valueToTree(expectedEvent);
+                    objectMapper.readTree(
+                            objectMapper.writeValueAsString(expectedEvent)
+                    );
 
             assertThat(actualPayload).isEqualTo(expectedPayload);
         }
