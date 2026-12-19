@@ -93,19 +93,8 @@ class OutboxPublisherIntegrationTest {
                 outboxEventId,
                 correlationId,
                 ConversionStatus.COMPLETED,
-                List.of(
-                        new ConvertedFile(
-                                "converted-files",
-                                "results/test.pdf",
-                                "test.pdf"
-                        )
-                ),
-                List.of(
-                        new SkippedFile(
-                                "unsupported.doc",
-                                "Unsupported file type"
-                        )
-                ),
+                new ConvertedFile("converted-files", "results/test.pdf", "test.pdf"),
+                List.of(new SkippedFile("unsupported.doc", "Unsupported file type")),
                 null,
                 completedAt
         );
@@ -139,10 +128,10 @@ class OutboxPublisherIntegrationTest {
 
         Map<String, Object> outboxState = jdbcTemplate.queryForMap(
                 """
-                SELECT published_at, locked_until, lock_token
-                FROM outbox_events
-                WHERE event_id = ?
-                """,
+                        SELECT published_at, locked_until, lock_token
+                        FROM outbox_events
+                        WHERE event_id = ?
+                        """,
                 outboxEventId
         );
 
@@ -165,17 +154,17 @@ class OutboxPublisherIntegrationTest {
 
         jdbcTemplate.update(
                 """
-                INSERT INTO conversion_jobs (
-                    job_id,
-                    event_id,
-                    input_bucket,
-                    input_object_key,
-                    file_name,
-                    status
-                )
-                VALUES (?, ?, 'test-bucket', 'input/test.txt',
-                        'test.txt', 'COMPLETED')
-                """,
+                        INSERT INTO conversion_jobs (
+                            job_id,
+                            event_id,
+                            input_bucket,
+                            input_object_key,
+                            file_name,
+                            status
+                        )
+                        VALUES (?, ?, 'test-bucket', 'input/test.txt',
+                                'test.txt', 'COMPLETED')
+                        """,
                 jobId,
                 correlationId
         );
@@ -184,13 +173,13 @@ class OutboxPublisherIntegrationTest {
 
         jdbcTemplate.update(
                 """
-                INSERT INTO outbox_events (
-                    event_id,
-                    job_id,
-                    payload
-                )
-                VALUES (?, ?, CAST(? AS jsonb))
-                """,
+                        INSERT INTO outbox_events (
+                            event_id,
+                            job_id,
+                            payload
+                        )
+                        VALUES (?, ?, CAST(? AS jsonb))
+                        """,
                 outboxEventId,
                 jobId,
                 payload

@@ -4,12 +4,18 @@ import com.iedev.pdftoolkit.kafka.event.SkippedFile;
 
 import java.util.List;
 
+/**
+ * Результат конвертации входного файла.
+ *
+ * @param result итоговый объект, подготовленный для загрузки в S3
+ * @param skippedFiles список файлов, пропущенных при обработке ZIP
+ */
 public record ConversionResult(
-        List<ConvertedFileResult> files,
+        ConvertedFileResult result,
         List<SkippedFile> skippedFiles
 ) {
+
     public ConversionResult {
-        files = List.copyOf(files);
         skippedFiles = List.copyOf(skippedFiles);
     }
 }

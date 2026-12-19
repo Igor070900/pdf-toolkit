@@ -5,6 +5,7 @@ import com.iedev.pdftoolkit.outbox.dto.ReservedOutboxBatch;
 import com.iedev.pdftoolkit.outbox.entity.OutboxEventEntity;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
@@ -17,7 +18,8 @@ import java.util.concurrent.TimeoutException;
 @RequiredArgsConstructor
 public class OutboxPublisher {
 
-    private static final String RESULT_TOPIC = "pdf-conversion-results";
+    @Value("${conversion.result-topic}")
+    private String resultTopic;
 
     private final OutboxReservationService reservationService;
     private final OutboxProperties properties;
@@ -41,7 +43,7 @@ public class OutboxPublisher {
     private void publishEvent(OutboxEventEntity event, UUID lockToken) {
         try {
             kafkaTemplate.send(
-                    RESULT_TOPIC,
+                    resultTopic,
                     event.getEventId().toString(),
                     event.getPayload()
             ).get(

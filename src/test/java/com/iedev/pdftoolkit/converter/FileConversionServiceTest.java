@@ -1,9 +1,9 @@
 package com.iedev.pdftoolkit.converter;
 
-
 import com.iedev.pdftoolkit.converter.exception.InvalidFileException;
 import com.iedev.pdftoolkit.converter.zip.ZipExtractionResult;
 import com.iedev.pdftoolkit.converter.zip.ZipExtractor;
+import com.iedev.pdftoolkit.job.worker.exception.PermanentProcessingException;
 import com.iedev.pdftoolkit.kafka.event.SkippedFile;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,9 +14,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.IOException;
 import java.nio.charset.MalformedInputException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.zip.ZipFile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -32,7 +34,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-public class FileConversionServiceTest {
+class FileConversionServiceTest {
 
     @Mock
     private FileTypeResolver fileTypeResolver;
@@ -66,7 +68,6 @@ public class FileConversionServiceTest {
         Path destination = tempDir.resolve("archive.pdf");
 
         Path extractionDirectory = tempDir.resolve("zip-extracted");
-
         Path textFile = extractionDirectory.resolve("documents/report.txt");
         Path imageFile = extractionDirectory.resolve("images/photo.png");
 
@@ -89,34 +90,26 @@ public class FileConversionServiceTest {
         when(converterRegistry.getConverter(FileType.TXT)).thenReturn(fileConverter);
         when(converterRegistry.getConverter(FileType.PNG)).thenReturn(fileConverter);
 
-        doAnswer(invocation -> {
-            Path output = invocation.getArgument(1);
-            Files.createDirectories(output.getParent());
-            Files.createFile(output);
-            return null;
-        }).when(fileConverter).convert(any(Path.class), any(Path.class));
+        mockSuccessfulConversion(fileConverter);
 
-        ConversionResult result = fileConversionService.convert(
-                "archive.zip",
-                source,
-                destination,
-                "pdf-bucket",
-                "converted/job-123/archive.pdf"
+        ConversionResult result = convertZip(source, destination);
+
+        assertEquals("pdf-bucket", result.result().bucket());
+        assertEquals(
+                "converted/job-123/archive.zip",
+                result.result().objectKey()
         );
-
-        assertEquals(2, result.files().size());
+        assertEquals("archive.zip", result.result().fileName());
         assertTrue(result.skippedFiles().isEmpty());
 
-        assertEquals(
-                "converted/job-123/documents/report.pdf",
-                result.files().get(0).objectKey()
-        );
-        assertEquals(
-                "converted/job-123/images/photo.pdf",
-                result.files().get(1).objectKey()
-        );
+        try (ZipFile zipFile = new ZipFile(result.result().path().toFile())) {
+            assertTrue(zipFile.getEntry("documents/report.pdf") != null);
+            assertTrue(zipFile.getEntry("images/photo.pdf") != null);
+            assertEquals(2, zipFile.size());
+        }
 
-        verify(fileConverter, times(2)).convert(any(Path.class), any(Path.class));
+        verify(fileConverter, times(2))
+                .convert(any(Path.class), any(Path.class));
     }
 
     @Test
@@ -141,7 +134,6 @@ public class FileConversionServiceTest {
 
         when(fileTypeResolver.resolve("documents/broken.txt")).thenReturn(FileType.TXT);
         when(fileTypeResolver.resolve("documents/report.txt")).thenReturn(FileType.TXT);
-
         when(converterRegistry.getConverter(FileType.TXT)).thenReturn(fileConverter);
 
         doAnswer(invocation -> {
@@ -151,32 +143,28 @@ public class FileConversionServiceTest {
                 throw new MalformedInputException(1);
             }
 
-            Path output = invocation.getArgument(1);
-            Files.createDirectories(output.getParent());
-            Files.createFile(output);
+            createOutput(invocation.getArgument(1));
             return null;
         }).when(fileConverter).convert(any(Path.class), any(Path.class));
 
-        ConversionResult result = fileConversionService.convert(
-                "archive.zip",
-                source,
-                destination,
-                "pdf-bucket",
-                "converted/job-123/archive.pdf"
-        );
+        ConversionResult result = convertZip(source, destination);
 
-        assertEquals(1, result.files().size());
         assertEquals(1, result.skippedFiles().size());
-
-        assertEquals(
-                "converted/job-123/documents/report.pdf",
-                result.files().get(0).objectKey()
-        );
-
         assertEquals(
                 "documents/broken.txt",
-                result.skippedFiles().get(0).fileName()
+                result.skippedFiles().getFirst().fileName()
         );
+
+        try (ZipFile zipFile = new ZipFile(result.result().path().toFile())) {
+            assertTrue(zipFile.getEntry("documents/report.pdf") != null);
+
+            String skippedContent = readZipEntry(zipFile, "skipped-files.txt");
+            assertEquals(
+                    "documents/broken.txt — Проблемная кодирока файла"
+                    + System.lineSeparator(),
+                    skippedContent
+            );
+        }
 
         verify(fileConverter, times(2))
                 .convert(any(Path.class), any(Path.class));
@@ -211,45 +199,35 @@ public class FileConversionServiceTest {
         when(converterRegistry.getConverter(FileType.TXT))
                 .thenReturn(fileConverter);
 
-        doAnswer(invocation -> {
-            Path output = invocation.getArgument(1);
-            Files.createDirectories(output.getParent());
-            Files.createFile(output);
-            return null;
-        }).when(fileConverter).convert(any(Path.class), any(Path.class));
+        mockSuccessfulConversion(fileConverter);
 
-        ConversionResult result = fileConversionService.convert(
-                "archive.zip",
-                source,
-                destination,
-                "pdf-bucket",
-                "converted/job-123/archive.pdf"
-        );
+        ConversionResult result = convertZip(source, destination);
 
-        assertEquals(1, result.files().size());
         assertEquals(1, result.skippedFiles().size());
-
         assertEquals(
                 "documents/data.xyz",
-                result.skippedFiles().get(0).fileName()
+                result.skippedFiles().getFirst().fileName()
         );
-
         assertEquals(
                 "Неподдерживаемый формат",
-                result.skippedFiles().get(0).reason()
+                result.skippedFiles().getFirst().reason()
         );
 
-        assertEquals(
-                "converted/job-123/documents/report.pdf",
-                result.files().get(0).objectKey()
-        );
+        try (ZipFile zipFile = new ZipFile(result.result().path().toFile())) {
+            assertTrue(zipFile.getEntry("documents/report.pdf") != null);
 
-        verify(fileConverter, times(1))
-                .convert(any(Path.class), any(Path.class));
+            assertEquals(
+                    "documents/data.xyz — Неподдерживаемый формат"
+                    + System.lineSeparator(),
+                    readZipEntry(zipFile, "skipped-files.txt")
+            );
+        }
+
+        verify(fileConverter).convert(any(Path.class), any(Path.class));
     }
 
     @Test
-    void shouldReturnEmptyFilesWhenAllZipEntriesAreUnsupported() throws IOException {
+    void shouldFailWhenAllZipEntriesAreUnsupported() throws IOException {
         Path source = tempDir.resolve("archive.zip");
         Path destination = tempDir.resolve("archive.pdf");
 
@@ -262,7 +240,6 @@ public class FileConversionServiceTest {
         Files.writeString(secondFile, "Readme");
 
         when(fileTypeResolver.resolve("archive.zip")).thenReturn(FileType.ZIP);
-
         when(zipExtractor.extract(eq(source), any(Path.class)))
                 .thenReturn(new ZipExtractionResult(
                         List.of(firstFile, secondFile),
@@ -275,16 +252,10 @@ public class FileConversionServiceTest {
         when(fileTypeResolver.resolve("readme.unknown"))
                 .thenThrow(new InvalidFileException("Неподдерживаемый формат"));
 
-        ConversionResult result = fileConversionService.convert(
-                "archive.zip",
-                source,
-                destination,
-                "pdf-bucket",
-                "converted/job-123/archive.pdf"
+        assertThrows(
+                PermanentProcessingException.class,
+                () -> convertZip(source, destination)
         );
-
-        assertTrue(result.files().isEmpty());
-        assertEquals(2, result.skippedFiles().size());
 
         verifyNoInteractions(converterRegistry);
         verifyNoInteractions(fileConverter);
@@ -305,7 +276,6 @@ public class FileConversionServiceTest {
         );
 
         when(fileTypeResolver.resolve("archive.zip")).thenReturn(FileType.ZIP);
-
         when(zipExtractor.extract(eq(source), any(Path.class)))
                 .thenReturn(new ZipExtractionResult(
                         List.of(extractedFile),
@@ -315,17 +285,21 @@ public class FileConversionServiceTest {
         when(fileTypeResolver.resolve("report.txt")).thenReturn(FileType.TXT);
         when(converterRegistry.getConverter(FileType.TXT)).thenReturn(fileConverter);
 
-        ConversionResult result = fileConversionService.convert(
-                "archive.zip",
-                source,
-                destination,
-                "pdf-bucket",
-                "converted/job-123/archive.pdf"
-        );
+        mockSuccessfulConversion(fileConverter);
 
-        assertEquals(1, result.files().size());
+        ConversionResult result = convertZip(source, destination);
+
         assertEquals(1, result.skippedFiles().size());
         assertEquals(skippedFile, result.skippedFiles().getFirst());
+
+        try (ZipFile zipFile = new ZipFile(result.result().path().toFile())) {
+            assertTrue(zipFile.getEntry("report.pdf") != null);
+            assertEquals(
+                    "documents/data.xyz — Неподдерживаемый формат"
+                    + System.lineSeparator(),
+                    readZipEntry(zipFile, "skipped-files.txt")
+            );
+        }
 
         verify(fileConverter).convert(eq(extractedFile), any(Path.class));
     }
@@ -344,13 +318,7 @@ public class FileConversionServiceTest {
 
         IOException exception = assertThrows(
                 IOException.class,
-                () -> fileConversionService.convert(
-                        "archive.zip",
-                        source,
-                        destination,
-                        "pdf-bucket",
-                        "converted/job-123/archive.pdf"
-                )
+                () -> convertZip(source, destination)
         );
 
         assertSame(extractionException, exception);
@@ -360,11 +328,11 @@ public class FileConversionServiceTest {
 
     @Test
     void shouldGenerateUniquePdfNamesForFilesWithSameBaseName() throws IOException {
+        Path source = tempDir.resolve("archive.zip");
         Path extractionDirectory = tempDir.resolve("zip-extracted");
 
         Path txtFile = extractionDirectory.resolve("report.txt");
         Path pngFile = extractionDirectory.resolve("report.png");
-        Path source = tempDir.resolve("archive.zip");
 
         Files.createDirectories(extractionDirectory);
         Files.createFile(txtFile);
@@ -375,10 +343,7 @@ public class FileConversionServiceTest {
         FileConverter pngConverter = mock(FileConverter.class);
 
         when(zipExtractor.extract(any(), any())).thenReturn(
-                new ZipExtractionResult(
-                        List.of(txtFile, pngFile),
-                        List.of()
-                )
+                new ZipExtractionResult(List.of(txtFile, pngFile), List.of())
         );
 
         when(fileTypeResolver.resolve("archive.zip")).thenReturn(FileType.ZIP);
@@ -388,20 +353,8 @@ public class FileConversionServiceTest {
         when(converterRegistry.getConverter(FileType.TXT)).thenReturn(txtConverter);
         when(converterRegistry.getConverter(FileType.PNG)).thenReturn(pngConverter);
 
-        doAnswer(invocation -> {
-            Path output = invocation.getArgument(1);
-            Files.createDirectories(output.getParent());
-            Files.createFile(output);
-            return null;
-        }).when(txtConverter).convert(any(), any());
-
-        doAnswer(invocation -> {
-            Path output = invocation.getArgument(1);
-            Files.createDirectories(output.getParent());
-            Files.createFile(output);
-            return null;
-        }).when(pngConverter).convert(any(), any());
-
+        mockSuccessfulConversion(txtConverter);
+        mockSuccessfulConversion(pngConverter);
 
         ConversionResult result = fileConversionService.convert(
                 "archive.zip",
@@ -411,13 +364,15 @@ public class FileConversionServiceTest {
                 "converted/job-id/result.pdf"
         );
 
-        assertEquals(2, result.files().size());
-        assertEquals("report.pdf", result.files().get(0).fileName());
-        assertEquals("report-2.pdf", result.files().get(1).fileName());
+        try (ZipFile zipFile = new ZipFile(result.result().path().toFile())) {
+            assertTrue(zipFile.getEntry("report.pdf") != null);
+            assertTrue(zipFile.getEntry("report-2.pdf") != null);
+            assertEquals(2, zipFile.size());
+        }
     }
 
     @Test
-    public void shouldPreserveSameFileNamesInDifferentDirectories() throws IOException {
+    void shouldPreserveSameFileNamesInDifferentDirectories() throws IOException {
         Path source = tempDir.resolve("archive.zip");
         Files.createFile(source);
 
@@ -449,6 +404,9 @@ public class FileConversionServiceTest {
         when(converterRegistry.getConverter(FileType.TXT)).thenReturn(txtConverter);
         when(converterRegistry.getConverter(FileType.PNG)).thenReturn(pngConverter);
 
+        mockSuccessfulConversion(txtConverter);
+        mockSuccessfulConversion(pngConverter);
+
         ConversionResult result = fileConversionService.convert(
                 "archive.zip",
                 source,
@@ -457,19 +415,38 @@ public class FileConversionServiceTest {
                 "converted/job-id/result.pdf"
         );
 
-        assertEquals(2, result.files().size());
+        try (ZipFile zipFile = new ZipFile(result.result().path().toFile())) {
+            assertTrue(zipFile.getEntry("documents/report.pdf") != null);
+            assertTrue(zipFile.getEntry("images/report.pdf") != null);
+            assertEquals(2, zipFile.size());
+        }
+    }
 
-        assertEquals("report.pdf", result.files().get(0).fileName());
-        assertEquals("report.pdf", result.files().get(1).fileName());
-
-        assertEquals(
-                "converted/job-id/documents/report.pdf",
-                result.files().get(0).objectKey()
-        );
-        assertEquals(
-                "converted/job-id/images/report.pdf",
-                result.files().get(1).objectKey()
+    private ConversionResult convertZip(Path source, Path destination) throws IOException {
+        return fileConversionService.convert(
+                "archive.zip",
+                source,
+                destination,
+                "pdf-bucket",
+                "converted/job-123/archive.pdf"
         );
     }
 
+    private void mockSuccessfulConversion(FileConverter converter) throws IOException {
+        doAnswer(invocation -> {
+            createOutput(invocation.getArgument(1));
+            return null;
+        }).when(converter).convert(any(Path.class), any(Path.class));
+    }
+
+    private void createOutput(Path output) throws IOException {
+        Files.createDirectories(output.getParent());
+        Files.writeString(output, "Converted PDF content");
+    }
+
+    private String readZipEntry(ZipFile zipFile, String entryName) throws IOException {
+        try (var inputStream = zipFile.getInputStream(zipFile.getEntry(entryName))) {
+            return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
 }

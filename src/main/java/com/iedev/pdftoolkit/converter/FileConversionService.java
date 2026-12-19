@@ -9,8 +9,11 @@ import com.iedev.pdftoolkit.kafka.event.SkippedFile;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.OutputStreamWriter;
 import java.nio.charset.MalformedInputException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -18,6 +21,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 @Service
 @RequiredArgsConstructor
@@ -57,12 +62,12 @@ public class FileConversionService {
         }
 
         return new ConversionResult(
-                List.of(new ConvertedFileResult(
+                new ConvertedFileResult(
                         destination,
                         bucket,
                         outputObjectKey,
                         destination.getFileName().toString()
-                )),
+                ),
                 List.of()
         );
     }
@@ -148,7 +153,33 @@ public class FileConversionService {
             }
         }
 
-        return new ConversionResult(convertedFiles, skippedFiles);
+        if (convertedFiles.isEmpty()) {
+            throw new PermanentProcessingException(
+                    "ZIP archive does not contain any successfully converted files"
+            );
+        }
+
+        Path resultZip = destination.resolveSibling(
+                destination.getFileName().toString()
+                        .replaceFirst("(?i)\\.pdf$", ".zip")
+        );
+
+        createResultZip(
+                resultZip,
+                convertedDirectory,
+                convertedFiles,
+                skippedFiles
+        );
+
+        return new ConversionResult(
+                new ConvertedFileResult(
+                        resultZip,
+                        bucket,
+                        outputObjectKey.replaceFirst("(?i)\\.pdf$", ".zip"),
+                        resultZip.getFileName().toString()
+                ),
+                skippedFiles
+        );
     }
 
     private Path resolveUniquePdfPath(
@@ -178,6 +209,76 @@ public class FileConversionService {
             }
 
             suffix++;
+        }
+    }
+
+    /**
+     * Собирает успешно сконвертированные PDF-файлы и информацию о пропущенных
+     * файлах в единый ZIP-архив.
+     *
+     * <p>Относительная структура каталогов исходного архива сохраняется.
+     * Если при обработке были пропущенные файлы, в архив добавляется
+     * {@code skipped-files.txt} с их именами и причинами пропуска.</p>
+     *
+     * @param destination путь к создаваемому ZIP-архиву
+     * @param convertedDirectory каталог с успешно сконвертированными PDF-файлами
+     * @param convertedFiles список успешно сконвертированных файлов
+     * @param skippedFiles список пропущенных файлов
+     * @throws IOException если произошла ошибка при создании ZIP-архива
+     */
+    private void createResultZip(
+            Path destination,
+            Path convertedDirectory,
+            List<ConvertedFileResult> convertedFiles,
+            List<SkippedFile> skippedFiles
+    ) throws IOException {
+
+        try (ZipOutputStream zipOutputStream = new ZipOutputStream(
+                Files.newOutputStream(destination),
+                StandardCharsets.UTF_8
+        )) {
+            byte[] buffer = new byte[8192];
+
+            for (ConvertedFileResult convertedFile : convertedFiles) {
+                Path relativePath = convertedDirectory.relativize(
+                        convertedFile.path()
+                );
+
+                String entryName = relativePath.toString().replace('\\', '/');
+
+                zipOutputStream.putNextEntry(new ZipEntry(entryName));
+
+                try (var inputStream = Files.newInputStream(convertedFile.path())) {
+                    int bytesRead;
+
+                    while ((bytesRead = inputStream.read(buffer)) != -1) {
+                        zipOutputStream.write(buffer, 0, bytesRead);
+                    }
+                }
+
+                zipOutputStream.closeEntry();
+            }
+
+            if (!skippedFiles.isEmpty()) {
+                zipOutputStream.putNextEntry(new ZipEntry("skipped-files.txt"));
+
+                BufferedWriter writer = new BufferedWriter(
+                        new OutputStreamWriter(
+                                zipOutputStream,
+                                StandardCharsets.UTF_8
+                        )
+                );
+
+                for (SkippedFile skippedFile : skippedFiles) {
+                    writer.write(skippedFile.fileName());
+                    writer.write(" — ");
+                    writer.write(skippedFile.reason());
+                    writer.newLine();
+                }
+
+                writer.flush();
+                zipOutputStream.closeEntry();
+            }
         }
     }
 }
