@@ -77,17 +77,14 @@ public class ConversionWorker {
                                 outputObjectKey
                         );
 
-                        for (ConvertedFileResult convertedFile : conversionResult.files()) {
-                            checkLease(leaseLost);
+                        ConvertedFileResult convertedFile = conversionResult.result();
 
-                            s3StorageService.upload(
-                                    convertedFile.bucket(),
-                                    convertedFile.objectKey(),
-                                    convertedFile.path()
-                            );
-
-                            checkLease(leaseLost);
-                        }
+                        checkLease(leaseLost);
+                        s3StorageService.upload(
+                                convertedFile.bucket(),
+                                convertedFile.objectKey(),
+                                convertedFile.path()
+                        );
 
                         checkLease(leaseLost);
                         jobService.completeJob(job.getJobId(), lockToken, conversionResult);

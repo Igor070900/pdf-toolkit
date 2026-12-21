@@ -136,13 +136,11 @@ public class JobServiceTest {
                 .orElseThrow();
 
         ConversionResult conversionResult = new ConversionResult(
-                List.of(
-                        new ConvertedFileResult(
-                                Path.of("/tmp/sample.pdf"),
-                                "test-bucket",
-                                "converted/test/sample.pdf",
-                                "sample.pdf"
-                        )
+                new ConvertedFileResult(
+                        Path.of("/tmp/sample.pdf"),
+                        "test-bucket",
+                        "converted/test/sample.pdf",
+                        "sample.pdf"
                 ),
                 List.of(
                         new SkippedFile(
@@ -183,13 +181,13 @@ public class JobServiceTest {
         assertEquals(claimedJob.getEventId(), outboxEvent.getPayload().correlationId());
         assertEquals(ConversionStatus.COMPLETED, outboxEvent.getPayload().status());
 
-        assertEquals(1, outboxEvent.getPayload().files().size());
-        assertEquals("test-bucket", outboxEvent.getPayload().files().get(0).bucket());
+        assertNotNull(outboxEvent.getPayload().result());
+        assertEquals("test-bucket", outboxEvent.getPayload().result().bucket());
         assertEquals(
                 "converted/test/sample.pdf",
-                outboxEvent.getPayload().files().get(0).objectKey()
+                outboxEvent.getPayload().result().objectKey()
         );
-        assertEquals("sample.pdf", outboxEvent.getPayload().files().get(0).fileName());
+        assertEquals("sample.pdf", outboxEvent.getPayload().result().fileName());
 
         assertEquals(1, outboxEvent.getPayload().skippedFiles().size());
         assertEquals(
@@ -200,7 +198,7 @@ public class JobServiceTest {
                 "Unsupported file type",
                 outboxEvent.getPayload().skippedFiles().get(0).reason()
         );
-        assertNull(outboxEvent.getPayload().errorMessage());
+        assertNull(outboxEvent.getPayload().error());
     }
 
     @Test
@@ -215,7 +213,7 @@ public class JobServiceTest {
                 () -> jobService.completeJob(
                         claimedJob.getJobId(),
                         UUID.randomUUID(),
-                        new ConversionResult(List.of(), List.of())
+                        createConversionResult()
                 )
         );
     }
@@ -403,7 +401,7 @@ public class JobServiceTest {
                 () -> jobService.completeJob(
                         claimedJob.getJobId(),
                         claimedJob.getLockToken(),
-                        new ConversionResult(List.of(), List.of())
+                        createConversionResult()
                 )
         );
     }
@@ -418,15 +416,7 @@ public class JobServiceTest {
                 workerProperties.getLeaseDuration()
         ).orElseThrow();
 
-        ConversionResult conversionResult = new ConversionResult(
-                List.of(new ConvertedFileResult(
-                        Path.of("/tmp/sample.pdf"),
-                        "test-bucket",
-                        "converted/sample.pdf",
-                        "sample.pdf"
-                )),
-                List.of()
-        );
+        ConversionResult conversionResult = createConversionResult();
 
         doThrow(new RuntimeException("Outbox save failed"))
                 .when(outboxEventRepository)
@@ -456,6 +446,18 @@ public class JobServiceTest {
         );
 
         assertEquals(0, outboxCount.intValue());
+    }
+
+    private ConversionResult createConversionResult() {
+        return new ConversionResult(
+                new ConvertedFileResult(
+                        Path.of("/tmp/sample.pdf"),
+                        "test-bucket",
+                        "converted/test/sample.pdf",
+                        "sample.pdf"
+                ),
+                List.of()
+        );
     }
 
     private ConversionJobEntity createJob() {

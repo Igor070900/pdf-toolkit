@@ -14,7 +14,10 @@ public class ConversionRequestListener {
 
     private final InboxService inboxService;
 
-    @KafkaListener(topics = "pdf-conversion-requests", groupId = "pdf-toolkit-conversion-workers")
+    @KafkaListener(
+            topics = "${conversion.request-topic}",
+            groupId = "pdf-toolkit-conversion-workers"
+    )
     public void listen(ConversionRequestEvent event) {
         log.info("Received conversion request: {}", event);
         inboxService.register(event);
